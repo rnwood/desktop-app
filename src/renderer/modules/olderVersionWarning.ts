@@ -1,7 +1,14 @@
 import { logError } from "../../common/logger";
 import { buildToolIssuesUrl } from "../../common/utils/toolReview";
 import { getModalStyles } from "../modals/sharedStyles";
-import { offBrowserWindowModalClosed, offBrowserWindowModalMessage, onBrowserWindowModalClosed, onBrowserWindowModalMessage, showBrowserWindowModal } from "./browserWindowModals";
+import {
+    closeBrowserWindowModal,
+    offBrowserWindowModalClosed,
+    offBrowserWindowModalMessage,
+    onBrowserWindowModalClosed,
+    onBrowserWindowModalMessage,
+    showBrowserWindowModal,
+} from "./browserWindowModals";
 
 const OLDER_VERSION_WARNING_MODAL_ID = "older-version-warning";
 const OLDER_VERSION_WARNING_CHANNELS = {
@@ -79,7 +86,6 @@ export function confirmOlderVersionInstall(context: OlderVersionWarningContext):
     });
     document.getElementById("older-version-warning-confirm").addEventListener("click", () => {
         send("${OLDER_VERSION_WARNING_CHANNELS.confirm}");
-        window.modalBridge.close();
     });
     document.getElementById("older-version-warning-issues").addEventListener("click", (event) => {
         event.preventDefault();
@@ -104,6 +110,7 @@ export function confirmOlderVersionInstall(context: OlderVersionWarningContext):
             if (!payload) return;
             if (payload.channel === OLDER_VERSION_WARNING_CHANNELS.confirm) {
                 finish(true);
+                void closeBrowserWindowModal().catch((error) => logError("Failed to close the older version warning", error));
             } else if (payload.channel === OLDER_VERSION_WARNING_CHANNELS.cancel) {
                 finish(false);
             } else if (payload.channel === OLDER_VERSION_WARNING_CHANNELS.openIssues) {
