@@ -15,6 +15,13 @@ regression, without leaving the built-in marketplace or a private marketplace.
 4. Select **Install**. The button reflects the chosen release (for example
    `Install v1.2.3`).
 
+![Older version warning](install-specific-version-warning.png)
+
+If the selected release is older than the current registry release, a warning
+explains the risk of outdated versions (including security vulnerabilities fixed
+in newer releases) and links to the tool's issue tracker so users can report a
+bug that caused them to switch back.
+
 Only registry installs support version pinning. Quick install from a marketplace
 card and automatic updates continue to install the current registry release.
 

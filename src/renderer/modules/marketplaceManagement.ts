@@ -6,7 +6,7 @@
 import { resolveConnectionSlots } from "../../common/connectionSlots";
 import { logError, logInfo, logWarn } from "../../common/logger";
 import type { MarketplaceSourceIssue, ToolRegistryEntry } from "../../common/types";
-import { isValidToolVersion } from "../../common/utils/version";
+import { compareVersions, isValidToolVersion } from "../../common/utils/version";
 import { getNewToolsWindow, isToolPublishedSince } from "../../common/types/settings";
 import type { ToolDetail } from "../types/index";
 import { renderMarkdownToSafeHtml, wireExternalLinks } from "../utils/markdown";
@@ -17,6 +17,7 @@ import { getUnsupportedBadgeTitle, getUnsupportedRequirement } from "../utils/to
 import { applyToolIconMasks, escapeHtml, generateToolIconHtml } from "../utils/toolIconResolver";
 import { compareVerifiedFirst, isVerifiedTool, renderVerifiedBadge } from "../utils/toolMaturity";
 import { getToolReviewUnavailableMessage, resolveToolReviewAccess } from "../utils/toolReviewAccess";
+import { confirmOlderVersionInstall } from "./olderVersionWarning";
 import { openRateToolModal } from "./rateToolModal";
 import { openReportConcernModal } from "./reportConcernModal";
 import { launchTool, openLocalPageAsTab } from "./toolManagement";
@@ -866,7 +867,22 @@ function renderToolDetailContent(panel: HTMLElement, tool: ToolDetail, isInstall
             return;
         }
 
+        const olderVersion = selectedVersion && compareVersions(selectedVersion, tool.version) < 0 ? selectedVersion : undefined;
         installBtn.disabled = true;
+        if (olderVersion) {
+            const proceed = await confirmOlderVersionInstall({
+                toolName: tool.name,
+                requestedVersion: olderVersion,
+                latestVersion: tool.version,
+                repository: tool.repository,
+            });
+            if (!proceed) {
+                installBtn.disabled = false;
+                updateInstallButtonLabel();
+                return;
+            }
+        }
+
         installBtn.textContent = "Installing...";
         try {
             await window.toolboxAPI.installToolFromRegistry(tool.id, selectedVersion);
