@@ -769,6 +769,7 @@ function renderToolDetailContent(panel: HTMLElement, tool: ToolDetail, isInstall
     const prereleaseBtn = panel.querySelector<HTMLButtonElement>("#tool-detail-prerelease-btn");
     const installedBadge = panel.querySelector<HTMLElement>("#tool-detail-installed-badge");
     const rateWrap = panel.querySelector<HTMLElement>("#tool-detail-rate-wrap");
+    const versionPicker = panel.querySelector<HTMLElement>("#tool-detail-version-picker");
     const versionSelect = panel.querySelector<HTMLSelectElement>("#tool-detail-version-select");
     const versionInput = panel.querySelector<HTMLInputElement>("#tool-detail-version-input");
     let rateRefreshToken = 0;
@@ -803,6 +804,9 @@ function renderToolDetailContent(panel: HTMLElement, tool: ToolDetail, isInstall
         }
         if (prereleaseBtn && toolInstalled) {
             prereleaseBtn.style.display = "none";
+        }
+        if (versionPicker) {
+            versionPicker.style.display = toolInstalled ? "none" : versionPicker.dataset.loaded === "true" ? "flex" : "none";
         }
         if (installedBadge) {
             installedBadge.style.display = toolInstalled ? "inline-flex" : "none";
@@ -999,6 +1003,7 @@ async function loadToolVersionOptions(panel: HTMLElement, tool: ToolDetail, tabI
             .join("");
         select.add(new Option("Other version…", "__custom__"));
         select.value = installableVersions.some((entry) => entry.version === tool.version) ? tool.version : installableVersions[0].version;
+        picker.dataset.loaded = "true";
         picker.style.display = "flex";
 
         if (installBtn && select.value !== tool.version) {

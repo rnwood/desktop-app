@@ -1,5 +1,7 @@
 # Installing a specific tool version from the registry
 
+![The Version picker and version-aware Install button in the tool detail view](install-specific-version.png)
+
 The marketplace install flow can install a release other than the current registry
 release. This is useful for pinning a known-good version or rolling back after a
 regression, without leaving the built-in marketplace or a private marketplace.
