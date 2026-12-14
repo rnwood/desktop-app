@@ -81,6 +81,18 @@ interface SupabaseAnalyticsRow {
     mau?: number; // Monthly Active Users
 }
 
+interface SupabaseToolReleaseRow {
+    tool_id: string;
+    version: string;
+    download?: string | null;
+    icon?: string | null;
+    checksum?: string | null;
+    size?: number | string | null;
+    readmeurl?: string | null;
+    min_api?: string | null;
+    published_at?: string | null;
+}
+
 interface SupabaseTool {
     id: string;
     packagename?: string;
@@ -1026,10 +1038,68 @@ export class ToolRegistryManager extends EventEmitter {
     }
 
     /**
+     * Load the retained release history for a built-in marketplace tool from
+     * Supabase. Returns null when the release table is unavailable or not readable
+     * so callers can fall back to npm-based discovery.
+     */
+    private async fetchSupabaseToolReleases(tool: ToolRegistryEntry): Promise<ToolRegistryEntry[] | null> {
+        if (!this.supabase || this.useLocalFallback) {
+            return null;
+        }
+
+        try {
+            const { data, error } = await this.supabase
+                .from("tool_releases")
+                .select("tool_id, version, download, icon, checksum, size, readmeurl, min_api, published_at")
+                .eq("tool_id", tool.id)
+                .order("published_at", { ascending: false });
+
+            if (error) {
+                throw new Error(error.message);
+            }
+
+            const releases: ToolRegistryEntry[] = [];
+            for (const row of (data ?? []) as SupabaseToolReleaseRow[]) {
+                if (!isValidToolVersion(row.version) || typeof row.download !== "string" || !row.download) {
+                    continue;
+                }
+
+                const size = typeof row.size === "number" ? row.size : typeof row.size === "string" && row.size.trim() !== "" ? Number(row.size) : undefined;
+                releases.push({
+                    ...tool,
+                    version: row.version,
+                    downloadUrl: row.download,
+                    icon: row.icon || tool.icon,
+                    checksum: row.checksum || undefined,
+                    size: Number.isFinite(size) ? size : undefined,
+                    readmeUrl: row.readmeurl || tool.readmeUrl,
+                    minAPI: row.min_api || tool.minAPI,
+                    publishedAt: row.published_at || tool.publishedAt,
+                });
+            }
+
+            if (releases.length === 0) {
+                return null;
+            }
+
+            if (!releases.some((release) => release.version === tool.version)) {
+                releases.push(tool);
+            }
+
+            return this.sortAndDedupeReleases(releases);
+        } catch (error) {
+            logWarn(`[ToolRegistry] Could not load Supabase release history for ${tool.id}`, {
+                error: error instanceof Error ? error.message : String(error),
+            });
+            return null;
+        }
+    }
+
+    /**
      * List the releases that can be installed for a registry tool. The current
-     * registry release is always included. Older versions come from additional
-     * registry entries for the same tool id, or from an npm package name when the
-     * registry only publishes the current release.
+     * registry release is always included. Built-in tools use the retained
+     * Supabase release history when available; private/Azure sources use repeated
+     * registry entries; npm is the fallback when no release history is available.
      */
     async getToolVersions(toolId: string): Promise<ToolRegistryVersionInfo[]> {
         const registry = await this.fetchRegistry();
@@ -1045,14 +1115,28 @@ export class ToolRegistryManager extends EventEmitter {
             versions.set(version, { publishedAt: existing?.publishedAt ?? publishedAt });
         };
 
-        const registryReleases = this.releasesByTool.get(toolId) ?? [tool];
+        let registryReleases = this.releasesByTool.get(toolId) ?? [tool];
+        let usedCanonicalReleaseHistory = false;
+
+        // The built-in marketplace normally exposes only the current release through
+        // tools_catalog. Prefer its retained release history so Supabase and the Azure
+        // fallback present the same versions.
+        if (tool.marketplaceSourceType === "builtin" && registryReleases.length <= 1) {
+            const supabaseReleases = await this.fetchSupabaseToolReleases(tool);
+            if (supabaseReleases) {
+                registryReleases = supabaseReleases;
+                this.releasesByTool.set(toolId, registryReleases);
+                usedCanonicalReleaseHistory = true;
+            }
+        }
+
         for (const release of registryReleases) {
             addVersion(release.version, release.publishedAt);
         }
 
-        // Additional registry entries are authoritative. Only fall back to npm
-        // history when the registry publishes just the current release.
-        if (tool.npmPackageName && registryReleases.length <= 1) {
+        // Only fall back to npm when no canonical release history or additional
+        // registry entries were available.
+        if (!usedCanonicalReleaseHistory && tool.npmPackageName && registryReleases.length <= 1) {
             try {
                 const npmVersions = await this.fetchNpmPackageVersions(tool.npmPackageName);
                 for (const npmVersion of npmVersions) {
@@ -1098,6 +1182,13 @@ export class ToolRegistryManager extends EventEmitter {
             requestedVersion = version.trim();
             if (!isValidToolVersion(requestedVersion)) {
                 throw new Error(`"${version}" is not a valid tool version. Use a semantic version such as 1.2.3.`);
+            }
+
+            if (tool.marketplaceSourceType === "builtin" && (this.releasesByTool.get(tool.id)?.length ?? 0) <= 1) {
+                const supabaseReleases = await this.fetchSupabaseToolReleases(tool);
+                if (supabaseReleases) {
+                    this.releasesByTool.set(tool.id, supabaseReleases);
+                }
             }
 
             const resolvedTool = this.resolveToolVersion(tool, requestedVersion);

@@ -492,6 +492,61 @@ describe("ToolRegistryManager Supabase rollout and install", () => {
         ]);
     });
 
+    it("uses retained Supabase release history instead of npm for built-in tools", async () => {
+        const current = {
+            ...mapSupabaseToolRow(catalogRow),
+            marketplaceSourceType: "builtin" as const,
+            npmPackageName: "@contoso/catalog-tool",
+            downloadUrl: "https://cdn.example/packages/catalog-tool-2.3.0/catalog-tool-2.3.0.tar.gz",
+        };
+        const manager = new ToolRegistryManager(toolsDirectory, "https://supabase.example", "anon-key");
+        jest.spyOn(manager, "fetchRegistry").mockResolvedValue([current]);
+        const npmSpy = jest.spyOn(manager as any, "fetchNpmPackageVersions");
+        const query = {
+            select: jest.fn().mockReturnThis(),
+            eq: jest.fn().mockReturnThis(),
+            order: jest.fn().mockResolvedValue({
+                data: [
+                    { tool_id: "catalog-tool", version: "2.3.0", download: current.downloadUrl, published_at: "2026-09-20T00:00:00Z" },
+                    { tool_id: "catalog-tool", version: "2.0.0", download: "https://cdn.example/packages/catalog-tool-2.0.0/catalog-tool-2.0.0.tar.gz", published_at: "2026-01-01T00:00:00Z" },
+                    { tool_id: "catalog-tool", version: "1.5.0", download: "https://cdn.example/packages/catalog-tool-1.5.0/catalog-tool-1.5.0.tar.gz", published_at: "2025-11-01T00:00:00Z" },
+                ],
+                error: null,
+            }),
+        };
+        (manager as unknown as { supabase: unknown }).supabase = { from: jest.fn().mockReturnValue(query) };
+
+        await expect(manager.getToolVersions("catalog-tool")).resolves.toEqual([
+            { version: "2.3.0", publishedAt: "2026-09-20T00:00:00Z", isLatest: true },
+            { version: "2.0.0", publishedAt: "2026-01-01T00:00:00Z", isLatest: false },
+            { version: "1.5.0", publishedAt: "2025-11-01T00:00:00Z", isLatest: false },
+        ]);
+        expect(npmSpy).not.toHaveBeenCalled();
+    });
+
+    it("falls back to npm when retained Supabase release history is unavailable", async () => {
+        const current = {
+            ...mapSupabaseToolRow(catalogRow),
+            marketplaceSourceType: "builtin" as const,
+            npmPackageName: "@contoso/catalog-tool",
+            downloadUrl: "https://cdn.example/packages/catalog-tool-2.3.0/catalog-tool-2.3.0.tar.gz",
+        };
+        const manager = new ToolRegistryManager(toolsDirectory, "https://supabase.example", "anon-key");
+        jest.spyOn(manager, "fetchRegistry").mockResolvedValue([current]);
+        jest.spyOn(manager as any, "fetchNpmPackageVersions").mockResolvedValue([{ version: "2.0.0", publishedAt: "2026-01-01T00:00:00Z" }]);
+        const query = {
+            select: jest.fn().mockReturnThis(),
+            eq: jest.fn().mockReturnThis(),
+            order: jest.fn().mockResolvedValue({ data: null, error: { message: "permission denied" } }),
+        };
+        (manager as unknown as { supabase: unknown }).supabase = { from: jest.fn().mockReturnValue(query) };
+
+        await expect(manager.getToolVersions("catalog-tool")).resolves.toEqual([
+            { version: "2.3.0", publishedAt: catalogRow.published_at, isLatest: true },
+            { version: "2.0.0", publishedAt: "2026-01-01T00:00:00Z", isLatest: false },
+        ]);
+    });
+
     it("lists releases published as additional registry entries even when no npm package name is supplied", async () => {
         const current = {
             ...mapSupabaseToolRow(catalogRow),

@@ -130,6 +130,10 @@ the same `id` and a different `version`/`downloadUrl` for each release. See
 [Installing a specific tool version](INSTALL_SPECIFIC_VERSION.md)
 for the URL-resolution rules and an example.
 
+The built-in marketplace retains only the current release plus the nine most
+recently published others. Private marketplace entries are not pruned by that
+policy; the source controls how many releases it publishes.
+
 ### Exact configuration recipe for v1
 
 1. Create or use an Azure Storage account and a container named `pptb-tools`.

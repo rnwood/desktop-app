@@ -27,20 +27,39 @@ card and automatic updates continue to install the current registry release.
 
 ## Where versions come from
 
-The list is assembled from the existing registry entry shape, de-duplicated and
-sorted newest first:
+The list is assembled from a canonical release history, de-duplicated and sorted
+newest first:
 
-1. **Registry releases** are entries with the same tool `id`. The newest version is
-   shown as the current marketplace release; the others are selectable during
-   installation. No additional registry fields are required.
-2. **npm metadata** is used when the registry publishes only the current release.
-   The registry tool's `packagename` is queried against the existing npm registry
-   endpoint, limited to versions no newer than the current registry release. No npm
-   CLI or authentication is required.
+1. **Built-in marketplace:** the desktop app reads the retained `tool_releases`
+   history from Supabase. Both the Supabase path and the Azure Blob fallback are
+   expected to expose the same retained releases. The Azure `registry.json` is
+   pruned to the same retention policy.
+2. **Private marketplaces:** releases are entries with the same tool `id`. The
+   newest version is shown as the current marketplace release; the others are
+   selectable during installation. No additional registry fields are required.
+3. **npm metadata** is only a fallback when the canonical release history is
+   unavailable or unreadable. The registry tool's `packagename` is queried against
+   the existing npm registry endpoint, limited to versions no newer than the
+   current registry release.
 
-If neither source lists an older release (for example a private package or an
-offline network), **Other version…** can still be used when the marketplace
-publishes versioned download URLs.
+If no source lists an older release (for example a private package or an offline
+network), **Other version…** can still be used when the marketplace publishes
+versioned download URLs.
+
+## Release history limitations
+
+- Supabase currently retains **ten releases per tool**: the current release plus
+  the nine most recently published others. The Azure fallback manifest is pruned to
+  the same policy.
+- Historical versions are **not backfilled**. Only releases that are present in the
+  retained history from this point forward appear in the picker. Versions that
+  predate the release-history source, or were already pruned, will not reappear.
+- If the app cannot read `tool_releases` with its anonymous credentials, it falls
+  back to npm discovery. That fallback may show a different list from the Azure
+  fallback, so the Supabase project must expose the required read-only release
+  fields (or a view) to the app.
+- A version that is no longer listed can still be installed manually if its
+  download URL can be derived and the package is still hosted.
 
 ## How the download URL is resolved
 
