@@ -32,6 +32,8 @@ export interface OfflineMockRegistryTool {
     publishedAt?: string;
     tags?: string[];
     readme?: string;
+    readmeUrl?: string;
+    npmPackageName?: string;
     minToolboxVersion?: string;
     repository?: string;
     homepage?: string;
