@@ -3935,6 +3935,30 @@ body.dark-theme .mcp-client-status[data-state="connected"] {
     margin-top: 4px;
 }
 
+.tool-detail-version-picker {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+.tool-detail-version-select {
+    font: inherit;
+    font-size: 13px;
+    padding: 6px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    background: var(--card-background);
+    color: var(--text-color);
+    cursor: pointer;
+}
+
+.tool-detail-version-select:focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 1px;
+}
+
 .tool-detail-tab-installed-badge {
     margin-left: 5px;
     vertical-align: middle;

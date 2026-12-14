@@ -9,6 +9,15 @@ interface OfflineMockRegistryFile {
     tools?: OfflineMockRegistryTool[];
 }
 
+export interface OfflineMockRegistryToolVersion {
+    version: string;
+    downloadUrl: string;
+    checksum?: string;
+    size?: number;
+    publishedAt?: string;
+    minAPI?: string;
+}
+
 export interface OfflineMockRegistryTool {
     id: string;
     packageName?: string;
@@ -32,6 +41,7 @@ export interface OfflineMockRegistryTool {
     status?: string;
     minAPI?: string;
     maturity?: string;
+    versions?: OfflineMockRegistryToolVersion[];
 }
 
 export interface OfflineMockRegistryLoadResult {

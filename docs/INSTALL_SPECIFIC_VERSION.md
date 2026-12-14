@@ -1,0 +1,97 @@
+# Installing a specific tool version from the registry
+
+The marketplace install flow can install a release other than the current registry
+release. This is useful for pinning a known-good version or rolling back after a
+regression, without leaving the built-in marketplace or a private marketplace.
+
+## User experience
+
+1. Open a tool in **Marketplace** before it is installed.
+2. A **Version** picker appears next to **Install**.
+3. Pick a listed release, or choose **Other version…** and enter a semantic version
+   such as `1.2.3`.
+4. Select **Install**. The button reflects the chosen release (for example
+   `Install v1.2.3`).
+
+Only registry installs support version pinning. Quick install from a marketplace
+card and automatic updates continue to install the current registry release.
+
+## Where versions come from
+
+The list is assembled from three sources, de-duplicated and sorted newest first:
+
+1. **The current registry release** is always available.
+2. **Explicit releases** declared by the marketplace source (see below). When these
+   are present they are authoritative for that tool.
+3. **npm metadata** for the registry tool's `packagename` when no explicit releases
+   are declared, limited to versions no newer than the current registry release.
+   The existing npm registry endpoint is used, so no npm CLI or authentication is
+   required.
+
+If npm metadata is unavailable (for example a private package or an offline
+network), the current release is still listed and **Other version…** can be used
+when the marketplace publishes versioned download URLs.
+
+## How the download URL is resolved
+
+For an explicit release, the app uses the release's own `downloadUrl`.
+
+For any other version, the app replaces the current version in the current release
+download URL. This works with the layouts used by the built-in marketplace and
+GitHub Releases:
+
+```text
+https://storage.example/tools/packages/my-tool-1.0.4/my-tool-1.0.4.tar.gz
+                                        ↓ 1.0.2
+https://storage.example/tools/packages/my-tool-1.0.2/my-tool-1.0.2.tar.gz
+```
+
+If the current URL does not contain the current version (for example a `latest`
+alias), a version cannot be derived and the install is rejected with a clear error.
+The marketplace source should declare explicit `versions` in that case.
+
+## Optional registry schema
+
+Private marketplaces and the Azure Blob fallback registry can list releases for a
+tool. The existing fields continue to describe the current release.
+
+```json
+{
+    "tools": [
+        {
+            "id": "my-tool",
+            "name": "My Tool",
+            "description": "Example tool hosted in Azure Blob",
+            "version": "2.0.0",
+            "downloadUrl": "https://storage.example/packages/my-tool-2.0.0/my-tool-2.0.0.tar.gz",
+            "versions": [
+                {
+                    "version": "1.1.0",
+                    "downloadUrl": "https://storage.example/packages/my-tool-1.1.0/my-tool-1.1.0.tar.gz",
+                    "publishedAt": "2025-11-01T00:00:00Z"
+                },
+                {
+                    "version": "1.0.0",
+                    "downloadUrl": "https://storage.example/packages/my-tool-1.0.0/my-tool-1.0.0.tar.gz",
+                    "size": 42000,
+                    "minAPI": "1.2.0"
+                }
+            ]
+        }
+    ]
+}
+```
+
+Each entry supports `version`, `downloadUrl`, `publishedAt`, `checksum`, `size` and
+`minAPI`. Relative `downloadUrl` values are resolved against the registry source URL
+(or the configured Azure Blob base URL), the same way as the current release URL.
+
+## Safety checks
+
+- Versions must be valid semantic versions. Values containing path separators or URL
+  syntax are rejected before they can influence a download URL.
+- The downloaded package's `package.json` must report exactly the requested version.
+  A registry or CDN that redirects to the latest package is rejected instead of
+  silently installing a different release.
+- Installation still uses the existing staging, backup and rollback flow, so a failed
+  download or extraction leaves the previous installation intact.

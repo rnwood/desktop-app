@@ -1,3 +1,37 @@
+const TOOL_VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+/**
+ * Returns true when a value is a valid semantic version that can be used to select a
+ * registry release. The check is intentionally strict because the version is used to
+ * build a download URL and must never contain path separators or other URL syntax.
+ */
+export function isValidToolVersion(version: string): boolean {
+    return typeof version === "string" && TOOL_VERSION_PATTERN.test(version);
+}
+
+/**
+ * Derive the download URL for another release of a tool by replacing the current
+ * version in its registry-provided download URL. Registry packages are laid out as
+ * `<tool-id>-<version>/<tool-id>-<version>.tar.gz`, so the current URL contains the
+ * version in both the folder and the filename. Returns undefined when the URL cannot
+ * be versioned safely (for example a `latest` download URL).
+ */
+export function buildVersionedDownloadUrl(currentUrl: string, currentVersion: string, targetVersion: string): string | undefined {
+    if (!currentUrl || !currentVersion || !targetVersion || !isValidToolVersion(targetVersion)) {
+        return undefined;
+    }
+
+    if (currentVersion === targetVersion) {
+        return currentUrl;
+    }
+
+    if (!currentUrl.includes(currentVersion)) {
+        return undefined;
+    }
+
+    return currentUrl.split(currentVersion).join(targetVersion);
+}
+
 export function compareVersions(v1: string, v2: string): number {
     const parseVersion = (version: string) => {
         const [numericPart, preRelease] = version.split("-");

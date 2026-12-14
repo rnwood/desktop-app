@@ -125,6 +125,10 @@ In the registry file, each tool should point to a package URL that also includes
 }
 ```
 
+To offer older releases in the app's version picker, add an optional `versions`
+array to the tool entry. See [Installing a specific tool version](INSTALL_SPECIFIC_VERSION.md)
+for the schema and URL-resolution rules.
+
 ### Exact configuration recipe for v1
 
 1. Create or use an Azure Storage account and a container named `pptb-tools`.

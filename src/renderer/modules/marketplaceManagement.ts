@@ -6,6 +6,7 @@
 import { resolveConnectionSlots } from "../../common/connectionSlots";
 import { logError, logInfo, logWarn } from "../../common/logger";
 import type { MarketplaceSourceIssue, ToolRegistryEntry } from "../../common/types";
+import { isValidToolVersion } from "../../common/utils/version";
 import { getNewToolsWindow, isToolPublishedSince } from "../../common/types/settings";
 import type { ToolDetail } from "../types/index";
 import { renderMarkdownToSafeHtml, wireExternalLinks } from "../utils/markdown";
@@ -695,6 +696,13 @@ function renderToolDetailContent(panel: HTMLElement, tool: ToolDetail, isInstall
                     <p class="tool-detail-tab-authors">By ${escapeHtml(authorsDisplay)}</p>
                     ${badgeMarkup || ratingsHtml ? `<div class="tool-detail-tab-meta-list" id="tool-detail-tab-meta-list">${badgeMarkup}${ratingsHtml}</div>` : ""}
                     <div class="tool-detail-tab-actions">
+                        <div id="tool-detail-version-picker" class="tool-detail-version-picker" style="display:none">
+                            <label for="tool-detail-version-select">Version</label>
+                            <select id="tool-detail-version-select" class="tool-detail-version-select" aria-label="Version to install">
+                                <option value="${escapeHtml(tool.version)}">v${escapeHtml(tool.version)} (latest)</option>
+                            </select>
+                            <input id="tool-detail-version-input" class="tool-detail-version-select" type="text" inputmode="numeric" placeholder="e.g. 1.2.3" aria-label="Specific version to install" style="display:none" />
+                        </div>
                         <button id="tool-detail-install-btn" class="fluent-button fluent-button-primary" ${isInstalled ? 'style="display:none"' : ""} ${unsupportedAttr}>Install</button>
                         <button id="tool-detail-launch-btn" class="fluent-button fluent-button-primary" ${isInstalled ? "" : 'style="display:none"'}>Launch</button>
                         <button id="tool-detail-uninstall-btn" class="fluent-button fluent-button-secondary" ${isInstalled ? "" : 'style="display:none"'}>Uninstall</button>
@@ -761,6 +769,8 @@ function renderToolDetailContent(panel: HTMLElement, tool: ToolDetail, isInstall
     const prereleaseBtn = panel.querySelector<HTMLButtonElement>("#tool-detail-prerelease-btn");
     const installedBadge = panel.querySelector<HTMLElement>("#tool-detail-installed-badge");
     const rateWrap = panel.querySelector<HTMLElement>("#tool-detail-rate-wrap");
+    const versionSelect = panel.querySelector<HTMLSelectElement>("#tool-detail-version-select");
+    const versionInput = panel.querySelector<HTMLInputElement>("#tool-detail-version-input");
     let rateRefreshToken = 0;
     // Rating is offered only after this tool's own installation state resolves as installed.
     const refreshRateAvailability = async (toolInstalled: boolean): Promise<void> => {
@@ -801,26 +811,72 @@ function renderToolDetailContent(panel: HTMLElement, tool: ToolDetail, isInstall
 
     setInstalledState(isInstalled);
 
+    const getSelectedInstallVersion = (): string | undefined => {
+        if (versionSelect?.value === "__custom__") {
+            const customVersion = versionInput?.value.trim();
+            return customVersion || undefined;
+        }
+        return versionSelect?.value || undefined;
+    };
+
+    const updateInstallButtonLabel = (): void => {
+        if (!installBtn || isInstalled) return;
+        const selectedVersion = getSelectedInstallVersion();
+        installBtn.textContent = selectedVersion && selectedVersion !== tool.version ? `Install v${selectedVersion}` : "Install";
+    };
+
+    versionSelect?.addEventListener("change", () => {
+        const isCustom = versionSelect.value === "__custom__";
+        if (versionInput) {
+            versionInput.style.display = isCustom ? "inline-block" : "none";
+            if (isCustom) versionInput.focus();
+        }
+        updateInstallButtonLabel();
+    });
+
+    versionInput?.addEventListener("input", () => {
+        updateInstallButtonLabel();
+    });
+
     launchBtn?.addEventListener("click", () => {
         void launchTool(tool.id);
     });
     installBtn?.addEventListener("click", async () => {
         if (!installBtn || installBtn.disabled) return;
+        const selectedVersion = getSelectedInstallVersion();
+        if (versionSelect?.value === "__custom__" && !selectedVersion) {
+            window.toolboxAPI.utils.showNotification({
+                title: "Version Required",
+                body: "Enter the version to install, for example 1.2.3.",
+                type: "error",
+            });
+            versionInput?.focus();
+            return;
+        }
+        if (selectedVersion && !isValidToolVersion(selectedVersion)) {
+            window.toolboxAPI.utils.showNotification({
+                title: "Invalid Version",
+                body: "Enter a semantic version such as 1.2.3.",
+                type: "error",
+            });
+            return;
+        }
+
         installBtn.disabled = true;
         installBtn.textContent = "Installing...";
         try {
-            await window.toolboxAPI.installToolFromRegistry(tool.id);
+            await window.toolboxAPI.installToolFromRegistry(tool.id, selectedVersion);
             setInstalledState(true);
             window.toolboxAPI.utils.showNotification({
                 title: "Tool Installed",
-                body: `${tool.name} has been installed successfully`,
+                body: selectedVersion && selectedVersion !== tool.version ? `${tool.name} v${selectedVersion} has been installed successfully` : `${tool.name} has been installed successfully`,
                 type: "success",
             });
             await loadMarketplace();
             await loadSidebarTools();
         } catch (error) {
             installBtn.disabled = false;
-            installBtn.textContent = "Install";
+            updateInstallButtonLabel();
             window.toolboxAPI.utils.showNotification({
                 title: "Installation Failed",
                 body: `Failed to install tool: ${formatError(error)}`,
@@ -903,9 +959,53 @@ function renderToolDetailContent(panel: HTMLElement, tool: ToolDetail, isInstall
     const tabId = `tool-detail-${tool.id}`;
     void loadToolReadme(panel, tool.readmeUrl, tabId);
 
+    // Async version list — only needed before installation.
+    if (!isInstalled) {
+        void loadToolVersionOptions(panel, tool, tabId);
+    }
+
     // Async pre-release check — show the button only when a beta version is available
     if (tool.npmPackageName && !isInstalled) {
         void checkAndShowPrereleaseButton(panel, tool.npmPackageName, tabId);
+    }
+}
+
+/**
+ * Populate the install-version picker with every release the registry can serve.
+ * The picker also allows a manually entered version so private registries without
+ * publish history can still serve older packages.
+ */
+async function loadToolVersionOptions(panel: HTMLElement, tool: ToolDetail, tabId: string): Promise<void> {
+    const picker = panel.querySelector<HTMLElement>("#tool-detail-version-picker");
+    const select = panel.querySelector<HTMLSelectElement>("#tool-detail-version-select");
+    const installBtn = panel.querySelector<HTMLButtonElement>("#tool-detail-install-btn");
+    if (!picker || !select) return;
+
+    try {
+        const versions = await window.toolboxAPI.getRegistryToolVersions(tool.id);
+
+        // Discard if the user switched away from this detail tab while the request was in flight
+        const detailPanel = document.getElementById("tool-detail-content-panel");
+        if (!panel.isConnected || !detailPanel || detailPanel.getAttribute("data-tab-id") !== tabId) return;
+
+        const installableVersions = versions.filter((entry) => isValidToolVersion(entry.version));
+        if (installableVersions.length === 0) return;
+
+        select.innerHTML = installableVersions
+            .map((entry) => {
+                const label = `v${entry.version}${entry.isLatest ? " (latest)" : ""}${entry.publishedAt ? ` — ${new Date(entry.publishedAt).toLocaleDateString()}` : ""}`;
+                return `<option value="${escapeHtml(entry.version)}">${escapeHtml(label)}</option>`;
+            })
+            .join("");
+        select.add(new Option("Other version…", "__custom__"));
+        select.value = installableVersions.some((entry) => entry.version === tool.version) ? tool.version : installableVersions[0].version;
+        picker.style.display = "flex";
+
+        if (installBtn && select.value !== tool.version) {
+            installBtn.textContent = `Install v${select.value}`;
+        }
+    } catch (error) {
+        logWarn("Failed to load registry tool versions", error);
     }
 }
 

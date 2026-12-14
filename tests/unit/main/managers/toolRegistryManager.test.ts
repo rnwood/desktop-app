@@ -364,6 +364,152 @@ describe("ToolRegistryManager Supabase rollout and install", () => {
         await appManager.updateTool("catalog-tool");
         expect(installTool).toHaveBeenCalledWith("catalog-tool");
     });
+
+    it("installs a specific older registry version by versioning the current download URL", async () => {
+        const extractedPath = path.join(toolsDirectory, "extracted-older");
+        fs.mkdirSync(extractedPath, { recursive: true });
+        fs.writeFileSync(path.join(extractedPath, "package.json"), JSON.stringify({ name: "@contoso/catalog-tool", version: "1.5.0" }));
+
+        const release = {
+            ...mapSupabaseToolRow(catalogRow),
+            downloadUrl: "https://cdn.example/packages/catalog-tool-2.3.0/catalog-tool-2.3.0.tar.gz",
+        };
+        const manager = new ToolRegistryManager(toolsDirectory, "https://supabase.example", "anon-key");
+        jest.spyOn(manager, "fetchRegistry").mockResolvedValue([release]);
+        const downloadTool = jest.spyOn(manager, "downloadTool").mockImplementation(async (_tool, targetPath) => {
+            if (!targetPath) throw new Error("Expected staged download destination");
+            fs.cpSync(extractedPath, targetPath, { recursive: true });
+            return targetPath;
+        });
+        jest.spyOn(manager, "trackToolDownload").mockResolvedValue();
+
+        const manifest = await manager.installTool("catalog-tool", "1.5.0");
+
+        expect(downloadTool).toHaveBeenCalledWith(
+            expect.objectContaining({
+                id: "catalog-tool",
+                version: "1.5.0",
+                downloadUrl: "https://cdn.example/packages/catalog-tool-1.5.0/catalog-tool-1.5.0.tar.gz",
+            }),
+            expect.any(String),
+        );
+        expect(manifest).toMatchObject({
+            id: "catalog-tool",
+            version: "1.5.0",
+            sourceUrl: "https://cdn.example/packages/catalog-tool-1.5.0/catalog-tool-1.5.0.tar.gz",
+        });
+    });
+
+    it("uses an explicit release download URL supplied by the marketplace source", async () => {
+        const extractedPath = path.join(toolsDirectory, "extracted-explicit");
+        fs.mkdirSync(extractedPath, { recursive: true });
+        fs.writeFileSync(path.join(extractedPath, "package.json"), JSON.stringify({ name: "@contoso/catalog-tool", version: "1.0.0" }));
+
+        const release = {
+            ...mapSupabaseToolRow(catalogRow),
+            downloadUrl: "https://cdn.example/packages/catalog-tool-2.3.0/catalog-tool-2.3.0.tar.gz",
+            versions: [
+                {
+                    version: "1.0.0",
+                    downloadUrl: "https://cdn.example/packages/catalog-tool-1.0.0/catalog-tool-1.0.0.tar.gz",
+                    publishedAt: "2025-01-01T00:00:00Z",
+                },
+            ],
+        };
+        const manager = new ToolRegistryManager(toolsDirectory, "https://supabase.example", "anon-key");
+        jest.spyOn(manager, "fetchRegistry").mockResolvedValue([release]);
+        jest.spyOn(manager, "downloadTool").mockImplementation(async (_tool, targetPath) => {
+            if (!targetPath) throw new Error("Expected staged download destination");
+            fs.cpSync(extractedPath, targetPath, { recursive: true });
+            return targetPath;
+        });
+        jest.spyOn(manager, "trackToolDownload").mockResolvedValue();
+
+        await expect(manager.installTool("catalog-tool", "1.0.0")).resolves.toMatchObject({
+            version: "1.0.0",
+            sourceUrl: "https://cdn.example/packages/catalog-tool-1.0.0/catalog-tool-1.0.0.tar.gz",
+        });
+    });
+
+    it("rejects a requested version when the registry cannot provide a versioned URL", async () => {
+        const release = { ...mapSupabaseToolRow(catalogRow), downloadUrl: "https://cdn.example/catalog-tool-latest.tar.gz" };
+        const manager = new ToolRegistryManager(toolsDirectory, "https://supabase.example", "anon-key");
+        jest.spyOn(manager, "fetchRegistry").mockResolvedValue([release]);
+
+        await expect(manager.installTool("catalog-tool", "1.5.0")).rejects.toThrow("Version 1.5.0 of tool catalog-tool is not available");
+    });
+
+    it.each(["", "1.0", "../1.5.0", "1.5.0/../../other"])("rejects invalid requested version %p", async (version) => {
+        const manager = new ToolRegistryManager(toolsDirectory, "https://supabase.example", "anon-key");
+        jest.spyOn(manager, "fetchRegistry").mockResolvedValue([mapSupabaseToolRow(catalogRow)]);
+
+        await expect(manager.installTool("catalog-tool", version)).rejects.toThrow("is not a valid tool version");
+    });
+
+    it("rejects a downloaded package whose version differs from the requested version", async () => {
+        const extractedPath = path.join(toolsDirectory, "extracted-wrong-version");
+        fs.mkdirSync(extractedPath, { recursive: true });
+        fs.writeFileSync(path.join(extractedPath, "package.json"), JSON.stringify({ name: "@contoso/catalog-tool", version: "2.3.0" }));
+
+        const release = {
+            ...mapSupabaseToolRow(catalogRow),
+            downloadUrl: "https://cdn.example/packages/catalog-tool-2.3.0/catalog-tool-2.3.0.tar.gz",
+        };
+        const manager = new ToolRegistryManager(toolsDirectory, "https://supabase.example", "anon-key");
+        jest.spyOn(manager, "fetchRegistry").mockResolvedValue([release]);
+        jest.spyOn(manager, "downloadTool").mockImplementation(async (_tool, targetPath) => {
+            if (!targetPath) throw new Error("Expected staged download destination");
+            fs.cpSync(extractedPath, targetPath, { recursive: true });
+            return targetPath;
+        });
+
+        await expect(manager.installTool("catalog-tool", "1.5.0")).rejects.toThrow("reports version 2.3.0; expected 1.5.0");
+        expect(fs.existsSync(path.join(toolsDirectory, "manifest.json"))).toBe(false);
+    });
+
+    it("lists the current release plus installable older npm versions, newest first", async () => {
+        const release = {
+            ...mapSupabaseToolRow(catalogRow),
+            downloadUrl: "https://cdn.example/packages/catalog-tool-2.3.0/catalog-tool-2.3.0.tar.gz",
+            npmPackageName: "@contoso/catalog-tool",
+        };
+        const manager = new ToolRegistryManager(toolsDirectory, "https://supabase.example", "anon-key");
+        jest.spyOn(manager, "fetchRegistry").mockResolvedValue([release]);
+        jest.spyOn(manager as any, "fetchNpmPackageVersions").mockResolvedValue([
+            { version: "2.4.0", publishedAt: "2026-10-01T00:00:00Z" },
+            { version: "2.3.0", publishedAt: "2026-09-20T00:00:00Z" },
+            { version: "2.0.0", publishedAt: "2026-01-01T00:00:00Z" },
+            { version: "1.5.0" },
+            { version: "not-a-version" },
+        ]);
+
+        const versions = await manager.getToolVersions("catalog-tool");
+
+        expect(versions).toEqual([
+            { version: "2.3.0", publishedAt: "2026-09-20T00:00:00Z", isLatest: true },
+            { version: "2.0.0", publishedAt: "2026-01-01T00:00:00Z", isLatest: false },
+            { version: "1.5.0", publishedAt: undefined, isLatest: false },
+        ]);
+    });
+
+    it("lists explicit marketplace versions even when no npm package name is supplied", async () => {
+        const release = {
+            ...mapSupabaseToolRow(catalogRow),
+            npmPackageName: undefined,
+            versions: [
+                { version: "1.0.0", downloadUrl: "https://cdn.example/packages/catalog-tool-1.0.0/catalog-tool-1.0.0.tar.gz" },
+                { version: "1.1.0", downloadUrl: "https://cdn.example/packages/catalog-tool-1.1.0/catalog-tool-1.1.0.tar.gz" },
+            ],
+        };
+        const manager = new ToolRegistryManager(toolsDirectory, "https://supabase.example", "anon-key");
+        jest.spyOn(manager, "fetchRegistry").mockResolvedValue([release]);
+
+        await expect(manager.getToolVersions("catalog-tool")).resolves.toEqual([
+            { version: "2.3.0", publishedAt: catalogRow.published_at, isLatest: true },
+            { version: "1.1.0", publishedAt: undefined, isLatest: false },
+            { version: "1.0.0", publishedAt: undefined, isLatest: false },
+        ]);
+    });
 });
 
 describe("ToolRegistryManager marketplace source failures", () => {

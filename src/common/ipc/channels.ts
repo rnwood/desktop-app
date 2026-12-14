@@ -94,6 +94,7 @@ export const TOOL_CHANNELS = {
     GET_LOCAL_TOOL_WEBVIEW_HTML: "get-local-tool-webview-html",
     OPEN_DIRECTORY_PICKER: "open-directory-picker",
     FETCH_REGISTRY_TOOLS: "fetch-registry-tools",
+    GET_REGISTRY_TOOL_VERSIONS: "get-registry-tool-versions",
     GET_REGISTRY_ISSUES: "get-registry-issues",
     FETCH_COMMUNITY_LINKS: "fetch-community-links",
     FETCH_SPONSORS: "fetch-sponsors",

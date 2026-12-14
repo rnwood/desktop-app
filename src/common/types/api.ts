@@ -12,7 +12,7 @@ import { ConnectionProviderInfo } from "./connectionProvider";
 import { ExtensionCatalog, InstalledExtension } from "./extension";
 import { CspConsentRecord, DataverseHeaderConsentRecord, LastUsedToolEntry, LastUsedToolUpdate, MarketplaceSourceIssue, ProxySettings, UserSettings } from "./settings";
 import { Terminal, TerminalOptions } from "./terminal";
-import { CapabilityTagEntry, MyToolRating, Tool, ToolContext, ToolManifest, ToolRatingAggregate, ToolReviewContext, ToolRegistryEntry, ToolSettings } from "./tool";
+import { CapabilityTagEntry, MyToolRating, Tool, ToolContext, ToolManifest, ToolRatingAggregate, ToolReviewContext, ToolRegistryEntry, ToolRegistryVersionInfo, ToolSettings } from "./tool";
 import { ToolIdea, ToolIdeaSubmission, ToolIdeaUpvoteResult } from "./toolIdea";
 
 /**
@@ -421,10 +421,13 @@ export interface ToolboxAPI {
 
     // Registry-based tools
     fetchRegistryTools: (options?: { forceRefresh?: boolean }) => Promise<ToolRegistryEntry[]>;
+    /** List the releases available for a registry tool, newest first. */
+    getRegistryToolVersions: (toolId: string) => Promise<ToolRegistryVersionInfo[]>;
     getRegistryIssues: () => Promise<MarketplaceSourceIssue[]>;
     fetchCommunityLinks: () => Promise<CommunityLinksCollection | null>;
     fetchSponsors: () => Promise<unknown>;
-    installToolFromRegistry: (toolId: string) => Promise<{ manifest: ToolManifest; tool: Tool }>;
+    /** Install a registry tool, optionally pinning a specific version. */
+    installToolFromRegistry: (toolId: string, version?: string) => Promise<{ manifest: ToolManifest; tool: Tool }>;
     checkToolUpdates: (toolId: string) => Promise<{ hasUpdate: boolean; latestVersion?: string }>;
     isToolUpdating: (toolId: string) => Promise<boolean>;
     /** Check whether a beta (pre-release) npm package version exists for the given npm package name. */

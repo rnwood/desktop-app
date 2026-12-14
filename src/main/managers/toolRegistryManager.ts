@@ -25,8 +25,10 @@ import {
     ToolIdeaUpvoteResult,
     ToolManifest,
     ToolRegistryEntry,
+    ToolRegistryVersion,
+    ToolRegistryVersionInfo,
 } from "../../common/types";
-import { compareVersions } from "../../common/utils/version";
+import { buildVersionedDownloadUrl, compareVersions, isValidToolVersion } from "../../common/utils/version";
 import { AZURE_BLOB_BASE_URL, SUPABASE_ANON_KEY, SUPABASE_URL } from "../constants";
 import { loadOfflineMockRegistryTools, OfflineMockRegistryTool } from "../utils/mockRegistry";
 import { validateToolPackageKind } from "../utils/extensionPackage";
@@ -539,11 +541,14 @@ export class ToolRegistryManager extends EventEmitter {
     /**
      * GET a registry index file and return its body. Rejects on non-200, network errors, and timeouts.
      */
-    private fetchRegistryJsonText(registryUrl: string): Promise<string> {
-        const timeoutMs = ToolRegistryManager.REGISTRY_REQUEST_TIMEOUT_MS;
+    private fetchRegistryJsonText(registryUrl: string, headers?: http.OutgoingHttpHeaders, timeoutMs = ToolRegistryManager.REGISTRY_REQUEST_TIMEOUT_MS): Promise<string> {
         return new Promise<string>((resolve, reject) => {
             const protocol = registryUrl.startsWith("https") ? https : http;
-            const request = protocol.get(registryUrl, this.getRequestOptions(registryUrl, timeoutMs), (res) => {
+            const requestOptions = this.getRequestOptions(registryUrl, timeoutMs);
+            if (headers && Object.keys(headers).length > 0) {
+                requestOptions.headers = headers;
+            }
+            const request = protocol.get(registryUrl, requestOptions, (res) => {
                 if (res.statusCode !== 200) {
                     res.resume();
                     reject(new Error(`Registry request failed (HTTP ${res.statusCode})`));
@@ -593,6 +598,7 @@ export class ToolRegistryManager extends EventEmitter {
                 authors: this.normalizeAuthorList(tool.authors),
                 version: tool.version,
                 downloadUrl: this.resolveDownloadUrl(tool.downloadUrl || "", registryUrl),
+                versions: this.mapRegistryVersions(tool.versions, registryUrl),
                 checksum: tool.checksum,
                 size: tool.size,
                 publishedAt: tool.publishedAt || tool.published_at || new Date().toISOString(),
@@ -677,6 +683,7 @@ export class ToolRegistryManager extends EventEmitter {
                 authors: this.normalizeAuthorList(tool.authors),
                 version: tool.version,
                 downloadUrl: this.resolveDownloadUrl(tool.downloadUrl || ""),
+                versions: this.mapRegistryVersions(tool.versions),
                 checksum: tool.checksum,
                 size: tool.size,
                 publishedAt: tool.publishedAt || tool.published_at || new Date().toISOString(),
@@ -773,6 +780,7 @@ export class ToolRegistryManager extends EventEmitter {
                 version: tool.version,
                 icon: tool.icon,
                 downloadUrl: this.resolveDownloadUrl(tool.downloadUrl),
+                versions: this.mapRegistryVersions(tool.versions),
                 checksum: tool.checksum,
                 size: tool.size,
                 publishedAt: tool.publishedAt || new Date().toISOString(),
@@ -787,6 +795,43 @@ export class ToolRegistryManager extends EventEmitter {
                 minAPI: tool.minAPI,
                 maturity: tool.maturity,
             }));
+    }
+
+    /**
+     * Normalize optional explicit releases supplied by a marketplace source.
+     */
+    private mapRegistryVersions(versions: unknown, baseUrl?: string): ToolRegistryVersion[] | undefined {
+        if (!Array.isArray(versions)) {
+            return undefined;
+        }
+
+        const mapped = new Map<string, ToolRegistryVersion>();
+        for (const rawVersion of versions) {
+            if (!rawVersion || typeof rawVersion !== "object") {
+                continue;
+            }
+
+            const entry = rawVersion as Record<string, unknown>;
+            if (typeof entry.version !== "string" || !isValidToolVersion(entry.version) || typeof entry.downloadUrl !== "string") {
+                continue;
+            }
+
+            const downloadUrl = this.resolveDownloadUrl(entry.downloadUrl, baseUrl);
+            if (!downloadUrl) {
+                continue;
+            }
+
+            mapped.set(entry.version, {
+                version: entry.version,
+                downloadUrl,
+                checksum: typeof entry.checksum === "string" ? entry.checksum : undefined,
+                size: typeof entry.size === "number" ? entry.size : undefined,
+                publishedAt: typeof entry.publishedAt === "string" ? entry.publishedAt : undefined,
+                minAPI: typeof entry.minAPI === "string" ? entry.minAPI : undefined,
+            });
+        }
+
+        return mapped.size ? Array.from(mapped.values()) : undefined;
     }
 
     /**
@@ -922,9 +967,124 @@ export class ToolRegistryManager extends EventEmitter {
     }
 
     /**
-     * Install a tool from the registry
+     * Resolve a specific release of a registry tool. Explicit releases supplied by the
+     * marketplace source win; otherwise the package URL is versioned from the current
+     * release URL.
      */
-    async installTool(toolId: string): Promise<ToolManifest> {
+    private resolveToolVersion(tool: ToolRegistryEntry, version: string): ToolRegistryEntry | undefined {
+        if (!isValidToolVersion(version)) {
+            return undefined;
+        }
+
+        const explicitVersion = tool.versions?.find((entry) => entry.version === version);
+        if (explicitVersion) {
+            return {
+                ...tool,
+                version: explicitVersion.version,
+                downloadUrl: explicitVersion.downloadUrl,
+                checksum: explicitVersion.checksum,
+                size: explicitVersion.size,
+                publishedAt: explicitVersion.publishedAt ?? tool.publishedAt,
+                minAPI: explicitVersion.minAPI,
+            };
+        }
+
+        if (version === tool.version && tool.downloadUrl) {
+            return tool;
+        }
+
+        const downloadUrl = buildVersionedDownloadUrl(tool.downloadUrl, tool.version, version);
+        if (!downloadUrl) {
+            return undefined;
+        }
+
+        // Release-specific metadata cannot be trusted for a derived URL. The downloaded
+        // package.json is used instead where the install path supports it.
+        return {
+            ...tool,
+            version,
+            downloadUrl,
+            checksum: undefined,
+            size: undefined,
+            publishedAt: undefined,
+            minAPI: undefined,
+        };
+    }
+
+    /**
+     * Fetch every published version of an npm package. Registry tools publish their
+     * npm package name, which provides a reliable list of historical versions without
+     * requiring an Azure Blob container listing.
+     */
+    private async fetchNpmPackageVersions(npmPackageName: string): Promise<Array<{ version: string; publishedAt?: string }>> {
+        const url = `https://registry.npmjs.org/${encodeURIComponent(npmPackageName)}`;
+        const rawJson = await this.fetchRegistryJsonText(url, { Accept: "application/vnd.npm.install-v1+json" }, 10_000);
+        const metadata = JSON.parse(rawJson) as { versions?: Record<string, unknown>; time?: Record<string, string> };
+        const publishedTimes = metadata.time ?? {};
+
+        return Object.keys(metadata.versions ?? {})
+            .filter(isValidToolVersion)
+            .map((version) => ({ version, publishedAt: publishedTimes[version] }));
+    }
+
+    /**
+     * List the releases that can be installed for a registry tool. The current
+     * registry release is always included. Older versions are discovered from an
+     * npm package name when available (limited to versions no newer than the
+     * registry release), plus any explicit releases supplied by the marketplace.
+     */
+    async getToolVersions(toolId: string): Promise<ToolRegistryVersionInfo[]> {
+        const registry = await this.fetchRegistry();
+        const tool = registry.find((entry) => entry.id === toolId);
+        if (!tool) {
+            throw new Error(`Tool ${toolId} not found in registry`);
+        }
+
+        const versions = new Map<string, { publishedAt?: string }>();
+        const addVersion = (version: string, publishedAt?: string): void => {
+            if (!isValidToolVersion(version)) return;
+            const existing = versions.get(version);
+            versions.set(version, { publishedAt: existing?.publishedAt ?? publishedAt });
+        };
+
+        addVersion(tool.version, tool.publishedAt);
+        for (const entry of tool.versions ?? []) {
+            addVersion(entry.version, entry.publishedAt);
+        }
+
+        // An explicit release list is authoritative for that marketplace source. Only
+        // fall back to npm history when the source does not supply releases.
+        if (tool.npmPackageName && !(tool.versions?.length ?? 0)) {
+            try {
+                const npmVersions = await this.fetchNpmPackageVersions(tool.npmPackageName);
+                for (const npmVersion of npmVersions) {
+                    if (compareVersions(npmVersion.version, tool.version) > 0) {
+                        continue;
+                    }
+                    if (!this.resolveToolVersion(tool, npmVersion.version)) {
+                        continue;
+                    }
+                    addVersion(npmVersion.version, npmVersion.publishedAt);
+                }
+            } catch (error) {
+                logWarn(`[ToolRegistry] Failed to list npm versions for ${toolId}`, { error: error instanceof Error ? error.message : String(error) });
+            }
+        }
+
+        return Array.from(versions.entries())
+            .sort(([left], [right]) => compareVersions(right, left))
+            .map(([version, metadata]) => ({
+                version,
+                publishedAt: metadata.publishedAt,
+                isLatest: version === tool.version,
+            }));
+    }
+
+    /**
+     * Install a tool from the registry. When a version is supplied, that release is
+     * installed instead of the current registry version.
+     */
+    async installTool(toolId: string, version?: string): Promise<ToolManifest> {
         // Fetch registry
         const registry = await this.fetchRegistry();
 
@@ -934,17 +1094,36 @@ export class ToolRegistryManager extends EventEmitter {
             throw new Error(`Tool ${toolId} not found in registry`);
         }
 
-        const installPath = path.join(this.toolsDirectory, tool.id);
+        let requestedVersion: string | undefined;
+        let installToolEntry = tool;
+        if (version !== undefined) {
+            requestedVersion = version.trim();
+            if (!isValidToolVersion(requestedVersion)) {
+                throw new Error(`"${version}" is not a valid tool version. Use a semantic version such as 1.2.3.`);
+            }
+
+            const resolvedTool = this.resolveToolVersion(tool, requestedVersion);
+            if (!resolvedTool) {
+                throw new Error(`Version ${requestedVersion} of tool ${toolId} is not available from this marketplace source.`);
+            }
+            installToolEntry = resolvedTool;
+        }
+
+        if (!installToolEntry.downloadUrl) {
+            throw new Error(`Tool ${toolId} does not provide a download URL for the selected version.`);
+        }
+
+        const installPath = path.join(this.toolsDirectory, installToolEntry.id);
         const stagingPath = fs.mkdtempSync(path.join(path.dirname(installPath), ".pptb-install-"));
         try {
-            return await this.installStagedTool(tool, stagingPath, installPath);
+            return await this.installStagedTool(installToolEntry, stagingPath, installPath, requestedVersion);
         } finally {
             fs.rmSync(stagingPath, { recursive: true, force: true });
             fs.rmSync(`${stagingPath}.tar.gz`, { force: true });
         }
     }
 
-    private async installStagedTool(tool: ToolRegistryEntry, toolPath: string, installPath: string): Promise<ToolManifest> {
+    private async installStagedTool(tool: ToolRegistryEntry, toolPath: string, installPath: string, requestedVersion?: string): Promise<ToolManifest> {
         const toolId = tool.id;
         await this.downloadTool(tool, toolPath);
 
@@ -956,6 +1135,9 @@ export class ToolRegistryManager extends EventEmitter {
 
         const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf-8"));
         validateToolPackageKind(packageJson);
+        if (requestedVersion !== undefined && packageJson.version !== requestedVersion) {
+            throw new Error(`The downloaded package reports version ${packageJson.version || "unknown"}; expected ${requestedVersion}.`);
+        }
         const workers = readWorkerMetadata(toolPath, packageJson);
         if (workers && tool.minAPI !== undefined && tool.minAPI !== packageJson.features.minAPI) {
             throw new Error("Registry minAPI does not match worker package.json features.minAPI");

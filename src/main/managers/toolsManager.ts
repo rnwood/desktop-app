@@ -18,6 +18,7 @@ import {
     ToolIdeaUpvoteResult,
     ToolManifest,
     ToolRegistryEntry,
+    ToolRegistryVersionInfo,
     ToolReviewContext,
 } from "../../common/types";
 import { resolveReviewVersion } from "../../common/utils/toolReview";
@@ -310,12 +311,20 @@ export class ToolManager extends EventEmitter {
     }
 
     /**
-     * Install a tool from the registry (primary method)
+     * Install a tool from the registry (primary method). An optional version selects
+     * a specific release instead of the current registry version.
      */
-    async installToolFromRegistry(toolId: string): Promise<ToolManifest> {
-        logInfo(`[ToolManager] Installing tool from registry: ${toolId}`);
-        const manifest = await this.registryManager.installTool(toolId);
+    async installToolFromRegistry(toolId: string, version?: string): Promise<ToolManifest> {
+        logInfo(`[ToolManager] Installing tool from registry: ${toolId}${version ? ` (version ${version})` : ""}`);
+        const manifest = await this.registryManager.installTool(toolId, version);
         return manifest;
+    }
+
+    /**
+     * List the releases that can be installed for a registry tool.
+     */
+    async getRegistryToolVersions(toolId: string): Promise<ToolRegistryVersionInfo[]> {
+        return this.registryManager.getToolVersions(toolId);
     }
 
     /**

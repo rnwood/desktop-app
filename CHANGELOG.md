@@ -9,6 +9,7 @@
 - MCP accepts positional `__pptb.connectionNames` arrays with range/name validation and indexed headless Dataverse/Power Platform routing.
 - Added Dataverse Web API batch and transactional operations with per-operation status, headers, and response bodies.
 - Added user-consented additional headers across the standalone `dataverseAPI`.
+- Added registry version selection so a specific tool release (or a manually entered version) can be installed from the marketplace.
 - Redesigned Consent Review with separate CSP Exceptions and Dataverse Headers views, compact expandable rows, and retained revocation history.
 
 ### Changed

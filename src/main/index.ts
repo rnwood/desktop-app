@@ -1472,9 +1472,12 @@ class ToolBoxApp {
             registry: () => this.toolManager.fetchAvailableTools(),
             mutate: (toolId, action) => this.workerBrokerManager.withToolMutation(toolId, action),
         });
-        ipcMain.handle(TOOL_CHANNELS.INSTALL_TOOL_FROM_REGISTRY, async (event, toolId) => {
+        ipcMain.handle(TOOL_CHANNELS.INSTALL_TOOL_FROM_REGISTRY, async (event, toolId, version?: string) => {
+            if (version !== undefined && typeof version !== "string") {
+                throw new Error("Tool version must be a string");
+            }
             return installations.install(event.sender, toolId, "registry", async (canonicalId) => {
-                const manifest = await this.toolManager.installToolFromRegistry(canonicalId);
+                const manifest = await this.toolManager.installToolFromRegistry(canonicalId, version);
                 const tool = await this.toolManager.loadTool(manifest.id);
                 this.settingsManager.addInstalledTool(manifest.id);
                 return { manifest, tool };
@@ -1484,6 +1487,14 @@ class ToolBoxApp {
         // Fetch available tools from registry (throws when every enabled marketplace source fails)
         ipcMain.handle(TOOL_CHANNELS.FETCH_REGISTRY_TOOLS, async (_, options?: { forceRefresh?: boolean }) => {
             return await this.toolManager.fetchAvailableTools({ forceRefresh: options?.forceRefresh === true });
+        });
+
+        // List installable releases for a registry tool
+        ipcMain.handle(TOOL_CHANNELS.GET_REGISTRY_TOOL_VERSIONS, async (_, toolId: string) => {
+            if (typeof toolId !== "string" || !toolId) {
+                throw new Error("A tool is required to list versions.");
+            }
+            return await this.toolManager.getRegistryToolVersions(toolId);
         });
 
         // Failed or degraded marketplace sources from the last successful registry fetch
