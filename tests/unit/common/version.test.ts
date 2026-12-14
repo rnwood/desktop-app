@@ -21,6 +21,12 @@ describe("tool version helpers", () => {
         expect(buildVersionedDownloadUrl(currentUrl, "1.0.4", "1.0.0")).toBe("https://storage.example/tools/packages/my-tool-1.0.0/my-tool-1.0.0.tar.gz");
     });
 
+    it("does not rewrite version-like text in a signed query string", () => {
+        const currentUrl = "https://storage.example/tools/packages/my-tool-1.0.4/my-tool-1.0.4.tar.gz?sv=1.0.4&sig=abc1.0.4";
+
+        expect(buildVersionedDownloadUrl(currentUrl, "1.0.4", "1.0.2")).toBe("https://storage.example/tools/packages/my-tool-1.0.2/my-tool-1.0.2.tar.gz?sv=1.0.4&sig=abc1.0.4");
+    });
+
     it("preserves the current URL when the requested version is current", () => {
         const currentUrl = "https://storage.example/tools/packages/my-tool-1.0.4/my-tool-1.0.4.tar.gz";
 

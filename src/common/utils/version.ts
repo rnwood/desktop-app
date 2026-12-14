@@ -25,11 +25,21 @@ export function buildVersionedDownloadUrl(currentUrl: string, currentVersion: st
         return currentUrl;
     }
 
-    if (!currentUrl.includes(currentVersion)) {
-        return undefined;
+    try {
+        const parsed = new URL(currentUrl);
+        if (!parsed.pathname.includes(currentVersion)) {
+            return undefined;
+        }
+        // Only version the path so signed query strings (for example Azure SAS tokens)
+        // are preserved byte-for-byte.
+        parsed.pathname = parsed.pathname.split(currentVersion).join(targetVersion);
+        return parsed.toString();
+    } catch {
+        if (!currentUrl.includes(currentVersion)) {
+            return undefined;
+        }
+        return currentUrl.split(currentVersion).join(targetVersion);
     }
-
-    return currentUrl.split(currentVersion).join(targetVersion);
 }
 
 export function compareVersions(v1: string, v2: string): number {
