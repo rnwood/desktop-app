@@ -400,24 +400,24 @@ describe("ToolRegistryManager Supabase rollout and install", () => {
         });
     });
 
-    it("uses an explicit release download URL supplied by the marketplace source", async () => {
+    it("installs a release published as an additional registry entry", async () => {
         const extractedPath = path.join(toolsDirectory, "extracted-explicit");
         fs.mkdirSync(extractedPath, { recursive: true });
         fs.writeFileSync(path.join(extractedPath, "package.json"), JSON.stringify({ name: "@contoso/catalog-tool", version: "1.0.0" }));
 
-        const release = {
+        const current = {
             ...mapSupabaseToolRow(catalogRow),
             downloadUrl: "https://cdn.example/packages/catalog-tool-2.3.0/catalog-tool-2.3.0.tar.gz",
-            versions: [
-                {
-                    version: "1.0.0",
-                    downloadUrl: "https://cdn.example/packages/catalog-tool-1.0.0/catalog-tool-1.0.0.tar.gz",
-                    publishedAt: "2025-01-01T00:00:00Z",
-                },
-            ],
+        };
+        const older = {
+            ...current,
+            version: "1.0.0",
+            downloadUrl: "https://cdn.example/packages/catalog-tool-1.0.0/catalog-tool-1.0.0.tar.gz",
+            publishedAt: "2025-01-01T00:00:00Z",
         };
         const manager = new ToolRegistryManager(toolsDirectory, "https://supabase.example", "anon-key");
-        jest.spyOn(manager, "fetchRegistry").mockResolvedValue([release]);
+        jest.spyOn(manager, "fetchRegistry").mockResolvedValue([current]);
+        (manager as unknown as { releasesByTool: Map<string, unknown[]> }).releasesByTool.set("catalog-tool", [current, older]);
         jest.spyOn(manager, "downloadTool").mockImplementation(async (_tool, targetPath) => {
             if (!targetPath) throw new Error("Expected staged download destination");
             fs.cpSync(extractedPath, targetPath, { recursive: true });
@@ -492,22 +492,24 @@ describe("ToolRegistryManager Supabase rollout and install", () => {
         ]);
     });
 
-    it("lists explicit marketplace versions even when no npm package name is supplied", async () => {
-        const release = {
+    it("lists releases published as additional registry entries even when no npm package name is supplied", async () => {
+        const current = {
             ...mapSupabaseToolRow(catalogRow),
             npmPackageName: undefined,
-            versions: [
-                { version: "1.0.0", downloadUrl: "https://cdn.example/packages/catalog-tool-1.0.0/catalog-tool-1.0.0.tar.gz" },
-                { version: "1.1.0", downloadUrl: "https://cdn.example/packages/catalog-tool-1.1.0/catalog-tool-1.1.0.tar.gz" },
-            ],
+            downloadUrl: "https://cdn.example/packages/catalog-tool-2.3.0/catalog-tool-2.3.0.tar.gz",
         };
+        const older = [
+            { ...current, version: "1.1.0", downloadUrl: "https://cdn.example/packages/catalog-tool-1.1.0/catalog-tool-1.1.0.tar.gz" },
+            { ...current, version: "1.0.0", downloadUrl: "https://cdn.example/packages/catalog-tool-1.0.0/catalog-tool-1.0.0.tar.gz" },
+        ];
         const manager = new ToolRegistryManager(toolsDirectory, "https://supabase.example", "anon-key");
-        jest.spyOn(manager, "fetchRegistry").mockResolvedValue([release]);
+        jest.spyOn(manager, "fetchRegistry").mockResolvedValue([current]);
+        (manager as unknown as { releasesByTool: Map<string, unknown[]> }).releasesByTool.set("catalog-tool", [current, ...older]);
 
         await expect(manager.getToolVersions("catalog-tool")).resolves.toEqual([
             { version: "2.3.0", publishedAt: catalogRow.published_at, isLatest: true },
-            { version: "1.1.0", publishedAt: undefined, isLatest: false },
-            { version: "1.0.0", publishedAt: undefined, isLatest: false },
+            { version: "1.1.0", publishedAt: catalogRow.published_at, isLatest: false },
+            { version: "1.0.0", publishedAt: catalogRow.published_at, isLatest: false },
         ]);
     });
 });
@@ -530,6 +532,39 @@ describe("ToolRegistryManager marketplace source failures", () => {
     afterEach(() => {
         jest.restoreAllMocks();
         fs.rmSync(toolsDirectory, { recursive: true, force: true });
+    });
+
+    it("uses the newest entry as current and keeps older entries as selectable releases", async () => {
+        const manager = createManager([builtinSource]);
+        jest.spyOn(manager as any, "fetchBuiltinRegistryForSource").mockResolvedValue({
+            tools: [
+                {
+                    id: "versioned-tool",
+                    name: "Versioned Tool",
+                    version: "1.0.0",
+                    downloadUrl: "https://cdn.example/versioned-tool-1.0.0.tar.gz",
+                    description: "",
+                    publishedAt: "2026-01-01T00:00:00Z",
+                },
+                {
+                    id: "versioned-tool",
+                    name: "Versioned Tool",
+                    version: "2.0.0",
+                    downloadUrl: "https://cdn.example/versioned-tool-2.0.0.tar.gz",
+                    description: "",
+                    publishedAt: "2026-02-01T00:00:00Z",
+                },
+            ],
+        });
+
+        const tools = await manager.fetchRegistry();
+
+        expect(tools).toHaveLength(1);
+        expect(tools[0]).toMatchObject({ id: "versioned-tool", version: "2.0.0" });
+        await expect(manager.getToolVersions("versioned-tool")).resolves.toEqual([
+            { version: "2.0.0", publishedAt: expect.any(String), isLatest: true },
+            { version: "1.0.0", publishedAt: expect.any(String), isLatest: false },
+        ]);
     });
 
     it("loads the Azure Blob mirror with a warning when Supabase fails", async () => {

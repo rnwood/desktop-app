@@ -101,20 +101,6 @@ export interface Tool extends ToolMetadata {
 }
 
 /**
- * A single installable release of a registry tool.
- * Registry sources can either list explicit releases or allow the app to derive
- * the download URL for an older version from the current release URL.
- */
-export interface ToolRegistryVersion {
-    version: string;
-    downloadUrl: string;
-    checksum?: string;
-    size?: number;
-    publishedAt?: string;
-    minAPI?: string;
-}
-
-/**
  * Release information shown in the marketplace version picker.
  */
 export interface ToolRegistryVersionInfo {
@@ -131,8 +117,6 @@ export interface ToolRegistryEntry extends ToolMetadata {
     checksum?: string;
     npmPackageName?: string; // npm package name used for pre-release version detection
     isSupported?: boolean; // App-computed compatibility status for marketplace display
-    /** Optional explicit releases supplied by a marketplace source. */
-    versions?: ToolRegistryVersion[];
 }
 
 /**

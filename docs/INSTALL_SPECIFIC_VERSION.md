@@ -27,23 +27,25 @@ card and automatic updates continue to install the current registry release.
 
 ## Where versions come from
 
-The list is assembled from three sources, de-duplicated and sorted newest first:
+The list is assembled from the existing registry entry shape, de-duplicated and
+sorted newest first:
 
-1. **The current registry release** is always available.
-2. **Explicit releases** declared by the marketplace source (see below). When these
-   are present they are authoritative for that tool.
-3. **npm metadata** for the registry tool's `packagename` when no explicit releases
-   are declared, limited to versions no newer than the current registry release.
-   The existing npm registry endpoint is used, so no npm CLI or authentication is
-   required.
+1. **Registry releases** are entries with the same tool `id`. The newest version is
+   shown as the current marketplace release; the others are selectable during
+   installation. No additional registry fields are required.
+2. **npm metadata** is used when the registry publishes only the current release.
+   The registry tool's `packagename` is queried against the existing npm registry
+   endpoint, limited to versions no newer than the current registry release. No npm
+   CLI or authentication is required.
 
-If npm metadata is unavailable (for example a private package or an offline
-network), the current release is still listed and **Other version…** can be used
-when the marketplace publishes versioned download URLs.
+If neither source lists an older release (for example a private package or an
+offline network), **Other version…** can still be used when the marketplace
+publishes versioned download URLs.
 
 ## How the download URL is resolved
 
-For an explicit release, the app uses the release's own `downloadUrl`.
+For a release published as its own registry entry, the app uses that entry's own
+`downloadUrl`.
 
 For any other version, the app replaces the current version in the current release
 download URL. This works with the layouts used by the built-in marketplace and
@@ -57,12 +59,13 @@ https://storage.example/tools/packages/my-tool-1.0.2/my-tool-1.0.2.tar.gz
 
 If the current URL does not contain the current version (for example a `latest`
 alias), a version cannot be derived and the install is rejected with a clear error.
-The marketplace source should declare explicit `versions` in that case.
+A marketplace source can publish that release as its own registry entry instead.
 
-## Optional registry schema
+## Registry entries
 
-Private marketplaces and the Azure Blob fallback registry can list releases for a
-tool. The existing fields continue to describe the current release.
+Private marketplaces and the Azure Blob fallback registry can list releases without
+changing the registry schema: repeat the existing tool entry, using the same `id`
+and a different `version`/`downloadUrl`.
 
 ```json
 {
@@ -72,28 +75,34 @@ tool. The existing fields continue to describe the current release.
             "name": "My Tool",
             "description": "Example tool hosted in Azure Blob",
             "version": "2.0.0",
-            "downloadUrl": "https://storage.example/packages/my-tool-2.0.0/my-tool-2.0.0.tar.gz",
-            "versions": [
-                {
-                    "version": "1.1.0",
-                    "downloadUrl": "https://storage.example/packages/my-tool-1.1.0/my-tool-1.1.0.tar.gz",
-                    "publishedAt": "2025-11-01T00:00:00Z"
-                },
-                {
-                    "version": "1.0.0",
-                    "downloadUrl": "https://storage.example/packages/my-tool-1.0.0/my-tool-1.0.0.tar.gz",
-                    "size": 42000,
-                    "minAPI": "1.2.0"
-                }
-            ]
+            "downloadUrl": "https://storage.example/packages/my-tool-2.0.0/my-tool-2.0.0.tar.gz"
+        },
+        {
+            "id": "my-tool",
+            "name": "My Tool",
+            "description": "Example tool hosted in Azure Blob",
+            "version": "1.1.0",
+            "downloadUrl": "https://storage.example/packages/my-tool-1.1.0/my-tool-1.1.0.tar.gz",
+            "publishedAt": "2025-11-01T00:00:00Z"
+        },
+        {
+            "id": "my-tool",
+            "name": "My Tool",
+            "description": "Example tool hosted in Azure Blob",
+            "version": "1.0.0",
+            "downloadUrl": "https://storage.example/packages/my-tool-1.0.0/my-tool-1.0.0.tar.gz",
+            "size": 42000,
+            "minAPI": "1.2.0"
         }
     ]
 }
 ```
 
-Each entry supports `version`, `downloadUrl`, `publishedAt`, `checksum`, `size` and
-`minAPI`. Relative `downloadUrl` values are resolved against the registry source URL
-(or the configured Azure Blob base URL), the same way as the current release URL.
+Each entry supports the existing fields `version`, `downloadUrl`, `publishedAt`,
+`checksum`, `size` and `minAPI`. Relative `downloadUrl` values are resolved against
+the registry source URL (or the configured Azure Blob base URL), the same way as the
+current release URL. The newest semantic version becomes the current marketplace
+release.
 
 ## Safety checks
 

@@ -125,9 +125,10 @@ In the registry file, each tool should point to a package URL that also includes
 }
 ```
 
-To offer older releases in the app's version picker, add an optional `versions`
-array to the tool entry. See [Installing a specific tool version](INSTALL_SPECIFIC_VERSION.md)
-for the schema and URL-resolution rules.
+To offer older releases in the app's version picker, repeat the tool entry with
+the same `id` and a different `version`/`downloadUrl` for each release. See
+[Installing a specific tool version](INSTALL_SPECIFIC_VERSION.md)
+for the URL-resolution rules and an example.
 
 ### Exact configuration recipe for v1
 

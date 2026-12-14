@@ -9,30 +9,26 @@ interface OfflineMockRegistryFile {
     tools?: OfflineMockRegistryTool[];
 }
 
-export interface OfflineMockRegistryToolVersion {
-    version: string;
-    downloadUrl: string;
-    checksum?: string;
-    size?: number;
-    publishedAt?: string;
-    minAPI?: string;
-}
-
 export interface OfflineMockRegistryTool {
     id: string;
     packageName?: string;
+    packagename?: string;
     name: string;
     description: string;
-    authors?: string[];
-    version: string;
-    downloadUrl: string;
+    authors?: string[] | string;
+    version?: string;
+    tool_version?: string;
+    downloadUrl?: string;
+    downloadurl?: string;
     icon?: string;
     checksum?: string;
-    size?: number;
+    size?: number | string;
     publishedAt?: string;
+    published_at?: string;
     tags?: string[];
     readme?: string;
     readmeUrl?: string;
+    readmeurl?: string;
     npmPackageName?: string;
     minToolboxVersion?: string;
     repository?: string;
@@ -42,8 +38,8 @@ export interface OfflineMockRegistryTool {
     features?: Record<string, unknown>;
     status?: string;
     minAPI?: string;
+    min_api?: string;
     maturity?: string;
-    versions?: OfflineMockRegistryToolVersion[];
 }
 
 export interface OfflineMockRegistryLoadResult {

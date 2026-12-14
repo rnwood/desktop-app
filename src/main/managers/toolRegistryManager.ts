@@ -25,7 +25,6 @@ import {
     ToolIdeaUpvoteResult,
     ToolManifest,
     ToolRegistryEntry,
-    ToolRegistryVersion,
     ToolRegistryVersionInfo,
 } from "../../common/types";
 import { buildVersionedDownloadUrl, compareVersions, isValidToolVersion } from "../../common/utils/version";
@@ -289,6 +288,12 @@ export class ToolRegistryManager extends EventEmitter {
         fetchedAtMs: number;
         source: "supabase" | "azureBlob" | "local";
     } | null = null;
+    /**
+     * All releases seen for a tool, newest first. Registry sources may publish one
+     * entry per release with the same `id`; the marketplace shows only the newest
+     * as current while the rest remain selectable during installation.
+     */
+    private releasesByTool = new Map<string, ToolRegistryEntry[]>();
     private readonly marketplaceFailureReportedAt = new Map<string, number>();
 
     // Capability tags cache (fetched from Supabase `capability_tags` table)
@@ -414,7 +419,7 @@ export class ToolRegistryManager extends EventEmitter {
             return { tools: [], issues: [] };
         }
 
-        const mergedTools = new Map<string, ToolRegistryEntry>();
+        const mergedReleases = new Map<string, ToolRegistryEntry[]>();
         const issues: MarketplaceSourceIssue[] = [];
         const failures: string[] = [];
         let loadedSourceCount = 0;
@@ -438,27 +443,61 @@ export class ToolRegistryManager extends EventEmitter {
                 issues.push({ sourceId: source.id, sourceLabel: source.label, sourceType: source.type, severity: "warning", message: result.warning });
             }
 
-            result.tools.forEach((tool) => {
-                const existingTool = mergedTools.get(tool.id);
-                const shouldOverride = !existingTool || source.type === "private" || existingTool.marketplaceSourceType !== "private";
-                if (!shouldOverride) {
-                    return;
-                }
-
-                mergedTools.set(tool.id, {
+            const sourceReleases = new Map<string, ToolRegistryEntry[]>();
+            for (const tool of result.tools) {
+                const entry = {
                     ...tool,
                     marketplaceSourceId: source.id,
                     marketplaceSourceLabel: source.label,
                     marketplaceSourceType: source.type,
-                });
-            });
+                };
+                const releases = sourceReleases.get(tool.id) ?? [];
+                releases.push(entry);
+                sourceReleases.set(tool.id, releases);
+            }
+
+            for (const [toolId, releases] of sourceReleases) {
+                const existingReleases = mergedReleases.get(toolId);
+                const shouldOverride = !existingReleases || source.type === "private" || existingReleases[0]?.marketplaceSourceType !== "private";
+                if (shouldOverride) {
+                    mergedReleases.set(toolId, releases);
+                }
+            }
         }
 
         if (loadedSourceCount === 0) {
             throw new Error(failures.join("\n"));
         }
 
-        return { tools: Array.from(mergedTools.values()), issues };
+        this.releasesByTool.clear();
+        const tools: ToolRegistryEntry[] = [];
+        for (const [toolId, releases] of mergedReleases) {
+            const sortedReleases = this.sortAndDedupeReleases(releases);
+            if (sortedReleases.length === 0) {
+                continue;
+            }
+            this.releasesByTool.set(toolId, sortedReleases);
+            tools.push(sortedReleases[0]);
+        }
+
+        return { tools, issues };
+    }
+
+    /**
+     * Sort registry entries for one tool and remove duplicate versions. Registry
+     * sources may publish one entry per release using the existing entry shape.
+     */
+    private sortAndDedupeReleases(releases: ToolRegistryEntry[]): ToolRegistryEntry[] {
+        const byVersion = new Map<string, ToolRegistryEntry>();
+        for (const release of releases) {
+            if (!isValidToolVersion(release.version)) {
+                continue;
+            }
+            byVersion.set(release.version, release);
+        }
+
+        const sorted = Array.from(byVersion.values()).sort((left, right) => compareVersions(right.version, left.version));
+        return sorted.length > 0 ? sorted : releases.slice(0, 1);
     }
 
     /**
@@ -596,14 +635,13 @@ export class ToolRegistryManager extends EventEmitter {
                 name: tool.name,
                 description: tool.description,
                 authors: this.normalizeAuthorList(tool.authors),
-                version: tool.version,
-                downloadUrl: this.resolveDownloadUrl(tool.downloadUrl || "", registryUrl),
-                versions: this.mapRegistryVersions(tool.versions, registryUrl),
+                version: tool.version || tool.tool_version || "0.0.0",
+                downloadUrl: this.resolveDownloadUrl(tool.downloadUrl || tool.downloadurl || "", registryUrl),
                 checksum: tool.checksum,
-                size: tool.size,
+                size: typeof tool.size === "number" ? tool.size : tool.size ? Number(tool.size) || undefined : undefined,
                 publishedAt: tool.publishedAt || tool.published_at || new Date().toISOString(),
-                readmeUrl: tool.readmeUrl || tool.readme,
-                npmPackageName: tool.npmPackageName || tool.packageName,
+                readmeUrl: tool.readmeUrl || tool.readmeurl || tool.readme,
+                npmPackageName: tool.npmPackageName || tool.packageName || tool.packagename,
                 repository: tool.repository,
                 website: tool.homepage || tool.website,
                 icon: tool.icon,
@@ -611,6 +649,7 @@ export class ToolRegistryManager extends EventEmitter {
                 features: tool.features,
                 license: tool.license,
                 status: (tool.status as "active" | "deprecated" | "archived" | undefined) || "active",
+                minAPI: tool.minAPI || tool.min_api,
                 maturity: tool.maturity,
                 marketplaceSourceId: source.id,
                 marketplaceSourceLabel: source.label,
@@ -683,14 +722,13 @@ export class ToolRegistryManager extends EventEmitter {
                 name: tool.name,
                 description: tool.description,
                 authors: this.normalizeAuthorList(tool.authors),
-                version: tool.version,
-                downloadUrl: this.resolveDownloadUrl(tool.downloadUrl || ""),
-                versions: this.mapRegistryVersions(tool.versions),
+                version: tool.version || tool.tool_version || "0.0.0",
+                downloadUrl: this.resolveDownloadUrl(tool.downloadUrl || tool.downloadurl || ""),
                 checksum: tool.checksum,
-                size: tool.size,
+                size: typeof tool.size === "number" ? tool.size : tool.size ? Number(tool.size) || undefined : undefined,
                 publishedAt: tool.publishedAt || tool.published_at || new Date().toISOString(),
-                readmeUrl: tool.readmeUrl || tool.readme,
-                npmPackageName: tool.npmPackageName || tool.packageName,
+                readmeUrl: tool.readmeUrl || tool.readmeurl || tool.readme,
+                npmPackageName: tool.npmPackageName || tool.packageName || tool.packagename,
                 repository: tool.repository,
                 website: tool.homepage || tool.website,
                 icon: tool.icon,
@@ -698,6 +736,7 @@ export class ToolRegistryManager extends EventEmitter {
                 features: tool.features,
                 license: tool.license,
                 status: (tool.status as "active" | "deprecated" | "archived" | undefined) || "active",
+                minAPI: tool.minAPI || tool.min_api,
                 maturity: tool.maturity,
             }));
 
@@ -781,62 +820,24 @@ export class ToolRegistryManager extends EventEmitter {
                 name: tool.name,
                 description: tool.description,
                 authors: this.normalizeAuthorList(tool.authors),
-                version: tool.version,
+                version: tool.version || tool.tool_version || "0.0.0",
                 icon: tool.icon,
-                downloadUrl: this.resolveDownloadUrl(tool.downloadUrl),
-                versions: this.mapRegistryVersions(tool.versions),
+                downloadUrl: this.resolveDownloadUrl(tool.downloadUrl || tool.downloadurl || ""),
                 checksum: tool.checksum,
-                size: tool.size,
-                publishedAt: tool.publishedAt || new Date().toISOString(),
+                size: typeof tool.size === "number" ? tool.size : tool.size ? Number(tool.size) || undefined : undefined,
+                publishedAt: tool.publishedAt || tool.published_at || new Date().toISOString(),
                 tags: tool.tags,
-                readmeUrl: tool.readmeUrl || tool.readme,
-                npmPackageName: tool.npmPackageName || tool.packageName,
+                readmeUrl: tool.readmeUrl || tool.readmeurl || tool.readme,
+                npmPackageName: tool.npmPackageName || tool.packageName || tool.packagename,
                 repository: tool.repository,
                 website: tool.homepage,
                 cspExceptions: tool.cspExceptions,
                 features: tool.features,
                 license: tool.license,
                 status: (tool.status as "active" | "deprecated" | "archived" | undefined) || "active",
-                minAPI: tool.minAPI,
+                minAPI: tool.minAPI || tool.min_api,
                 maturity: tool.maturity,
             }));
-    }
-
-    /**
-     * Normalize optional explicit releases supplied by a marketplace source.
-     */
-    private mapRegistryVersions(versions: unknown, baseUrl?: string): ToolRegistryVersion[] | undefined {
-        if (!Array.isArray(versions)) {
-            return undefined;
-        }
-
-        const mapped = new Map<string, ToolRegistryVersion>();
-        for (const rawVersion of versions) {
-            if (!rawVersion || typeof rawVersion !== "object") {
-                continue;
-            }
-
-            const entry = rawVersion as Record<string, unknown>;
-            if (typeof entry.version !== "string" || !isValidToolVersion(entry.version) || typeof entry.downloadUrl !== "string") {
-                continue;
-            }
-
-            const downloadUrl = this.resolveDownloadUrl(entry.downloadUrl, baseUrl);
-            if (!downloadUrl) {
-                continue;
-            }
-
-            mapped.set(entry.version, {
-                version: entry.version,
-                downloadUrl,
-                checksum: typeof entry.checksum === "string" ? entry.checksum : undefined,
-                size: typeof entry.size === "number" ? entry.size : undefined,
-                publishedAt: typeof entry.publishedAt === "string" ? entry.publishedAt : undefined,
-                minAPI: typeof entry.minAPI === "string" ? entry.minAPI : undefined,
-            });
-        }
-
-        return mapped.size ? Array.from(mapped.values()) : undefined;
     }
 
     /**
@@ -981,17 +982,9 @@ export class ToolRegistryManager extends EventEmitter {
             return undefined;
         }
 
-        const explicitVersion = tool.versions?.find((entry) => entry.version === version);
+        const explicitVersion = this.releasesByTool.get(tool.id)?.find((entry) => entry.version === version);
         if (explicitVersion) {
-            return {
-                ...tool,
-                version: explicitVersion.version,
-                downloadUrl: explicitVersion.downloadUrl,
-                checksum: explicitVersion.checksum,
-                size: explicitVersion.size,
-                publishedAt: explicitVersion.publishedAt ?? tool.publishedAt,
-                minAPI: explicitVersion.minAPI,
-            };
+            return explicitVersion;
         }
 
         if (version === tool.version && tool.downloadUrl) {
@@ -1034,9 +1027,9 @@ export class ToolRegistryManager extends EventEmitter {
 
     /**
      * List the releases that can be installed for a registry tool. The current
-     * registry release is always included. Older versions are discovered from an
-     * npm package name when available (limited to versions no newer than the
-     * registry release), plus any explicit releases supplied by the marketplace.
+     * registry release is always included. Older versions come from additional
+     * registry entries for the same tool id, or from an npm package name when the
+     * registry only publishes the current release.
      */
     async getToolVersions(toolId: string): Promise<ToolRegistryVersionInfo[]> {
         const registry = await this.fetchRegistry();
@@ -1052,14 +1045,14 @@ export class ToolRegistryManager extends EventEmitter {
             versions.set(version, { publishedAt: existing?.publishedAt ?? publishedAt });
         };
 
-        addVersion(tool.version, tool.publishedAt);
-        for (const entry of tool.versions ?? []) {
-            addVersion(entry.version, entry.publishedAt);
+        const registryReleases = this.releasesByTool.get(toolId) ?? [tool];
+        for (const release of registryReleases) {
+            addVersion(release.version, release.publishedAt);
         }
 
-        // An explicit release list is authoritative for that marketplace source. Only
-        // fall back to npm history when the source does not supply releases.
-        if (tool.npmPackageName && !(tool.versions?.length ?? 0)) {
+        // Additional registry entries are authoritative. Only fall back to npm
+        // history when the registry publishes just the current release.
+        if (tool.npmPackageName && registryReleases.length <= 1) {
             try {
                 const npmVersions = await this.fetchNpmPackageVersions(tool.npmPackageName);
                 for (const npmVersion of npmVersions) {
